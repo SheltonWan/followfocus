@@ -32,7 +32,7 @@ class VideoService {
         throw VideoException('无法获取视频元数据');
       }
 
-      return result as Map<String, dynamic>;
+      return Map<String, dynamic>.from(result as Map);
     } catch (e) {
       if (e is VideoException) rethrow;
       throw VideoException('获取视频元数据失败: $e');

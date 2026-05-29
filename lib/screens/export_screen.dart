@@ -24,6 +24,13 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
   @override
   void initState() {
     super.initState();
+    // 监听导出完成 — 在 initState 中注册，避免 build 中重复注册
+    ref.listen<ExportState>(exportProvider, (prev, next) {
+      if (prev?.status != ExportStatus.completed &&
+          next.status == ExportStatus.completed) {
+        HapticFeedback.heavyImpact();
+      }
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _startExport();
     });
@@ -96,14 +103,6 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
   Widget build(BuildContext context) {
     final exportState = ref.watch(exportProvider);
     final theme = Theme.of(context);
-
-    // 监听导出完成
-    ref.listen<ExportState>(exportProvider, (prev, next) {
-      if (prev?.status != ExportStatus.completed &&
-          next.status == ExportStatus.completed) {
-        HapticFeedback.heavyImpact();
-      }
-    });
 
     return Scaffold(
       appBar: AppBar(

@@ -1,3 +1,4 @@
+import AVFoundation
 import Flutter
 import UIKit
 
@@ -11,14 +12,13 @@ import UIKit
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
     GeneratedPluginRegistrant.register(with: self)
-
-    // 注册 Method Channels
-    if let controller = window?.rootViewController as? FlutterViewController {
-      registerTrackingChannel(with: controller)
-      registerVideoChannel(with: controller)
-    }
-
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  /// 注册所有 Method Channels（由 SceneDelegate 在 FlutterViewController 就绪后调用）
+  func registerChannels(with controller: FlutterViewController) {
+    registerTrackingChannel(with: controller)
+    registerVideoChannel(with: controller)
   }
 
   // MARK: - Tracking Channel
@@ -179,15 +179,51 @@ import UIKit
   // MARK: - Video Handlers (Stubs for M1)
 
   private func handleGetMetadata(videoPath: String, result: @escaping FlutterResult) {
-    // M1: 返回 mock 元数据
-    // TODO: 使用 AVAsset 读取真实视频元数据
-    result([
-      "path": videoPath,
-      "durationMs": 10000,
-      "width": 1920,
-      "height": 1080,
-      "fps": 30.0
-    ])
+    let url = URL(fileURLWithPath: videoPath)
+    let asset = AVURLAsset(url: url)
+
+    asset.loadValuesAsynchronously(forKeys: ["duration", "tracks"]) {
+      var error: NSError?
+
+      let durationStatus = asset.statusOfValue(forKey: "duration", error: &error)
+      let tracksStatus = asset.statusOfValue(forKey: "tracks", error: &error)
+
+      guard durationStatus == .loaded, tracksStatus == .loaded else {
+        DispatchQueue.main.async {
+          result(FlutterError(
+            code: "METADATA_ERROR",
+            message: "无法加载视频元数据: \(error?.localizedDescription ?? "未知错误")",
+            details: nil
+          ))
+        }
+        return
+      }
+
+      let durationMs = Int(CMTimeGetSeconds(asset.duration) * 1000)
+
+      guard let videoTrack = asset.tracks(withMediaType: .video).first else {
+        DispatchQueue.main.async {
+          result(FlutterError(code: "NO_VIDEO_TRACK", message: "未找到视频轨道", details: nil))
+        }
+        return
+      }
+
+      // 应用 preferredTransform 以获取旋转后的实际宽高（兼容竖拍视频）
+      let size = videoTrack.naturalSize.applying(videoTrack.preferredTransform)
+      let width = Int(abs(size.width))
+      let height = Int(abs(size.height))
+      let fps = Double(videoTrack.nominalFrameRate > 0 ? videoTrack.nominalFrameRate : 30.0)
+
+      DispatchQueue.main.async {
+        result([
+          "path": videoPath,
+          "durationMs": durationMs,
+          "width": width,
+          "height": height,
+          "fps": fps
+        ])
+      }
+    }
   }
 
   private func handleExportVideo(args: [String: Any], result: @escaping FlutterResult) {

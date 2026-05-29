@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:followfocus/services/video_service.dart';
 
@@ -51,6 +53,8 @@ class ExportState {
 /// 导出 Provider
 class ExportNotifier extends StateNotifier<ExportState> {
   final VideoService _videoService;
+  StreamSubscription<double>? _progressSubscription;
+  bool _disposed = false;
 
   ExportNotifier(this._videoService) : super(const ExportState());
 
@@ -67,8 +71,9 @@ class ExportNotifier extends StateNotifier<ExportState> {
     );
 
     // 监听进度
-    _videoService.exportProgressStream.listen((progress) {
-      if (mounted) {
+    _progressSubscription?.cancel();
+    _progressSubscription = _videoService.exportProgressStream.listen((progress) {
+      if (!_disposed) {
         state = state.copyWith(progress: progress);
       }
     });
@@ -80,7 +85,7 @@ class ExportNotifier extends StateNotifier<ExportState> {
         outputPath: outputPath,
       );
 
-      if (mounted) {
+      if (!_disposed) {
         state = state.copyWith(
           status: ExportStatus.completed,
           progress: 1.0,
@@ -88,7 +93,7 @@ class ExportNotifier extends StateNotifier<ExportState> {
         );
       }
     } catch (e) {
-      if (mounted) {
+      if (!_disposed) {
         state = state.copyWith(
           status: ExportStatus.error,
           errorMessage: '导出失败: $e',
@@ -100,7 +105,7 @@ class ExportNotifier extends StateNotifier<ExportState> {
   /// 取消导出
   Future<void> cancelExport() async {
     await _videoService.cancelExport();
-    if (mounted) {
+    if (!_disposed) {
       state = state.copyWith(status: ExportStatus.cancelled);
     }
   }
@@ -108,6 +113,13 @@ class ExportNotifier extends StateNotifier<ExportState> {
   /// 重置
   void reset() {
     state = const ExportState();
+  }
+
+  @override
+  void dispose() {
+    _progressSubscription?.cancel();
+    _disposed = true;
+    super.dispose();
   }
 }
 

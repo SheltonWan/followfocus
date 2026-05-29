@@ -99,104 +99,128 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final videoState = ref.watch(videoProvider);
+    final isLoading = videoState.status == VideoStateStatus.loading;
 
     return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 32.0),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Spacer(flex: 2),
-                // Logo
-                Icon(
-                  Icons.center_focus_strong,
-                  size: 80,
-                  color: theme.colorScheme.primary,
-                ),
-                const SizedBox(height: 24),
-                Text(
-                  AppConstants.appName,
-                  style: theme.textTheme.headlineLarge?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: theme.colorScheme.onSurface,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  AppConstants.tagline,
-                  style: theme.textTheme.bodyLarge?.copyWith(
-                    color: theme.colorScheme.onSurface.withAlpha(179),
-                  ),
-                ),
-                const Spacer(flex: 1),
-                // 选择视频按钮
-                SizedBox(
-                  width: double.infinity,
-                  height: 56,
-                  child: FilledButton.icon(
-                    onPressed: _pickVideo,
-                    icon: const Icon(Icons.video_library_outlined),
-                    label: const Text('选择视频'),
-                    style: FilledButton.styleFrom(
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
+      body: Stack(
+        children: [
+          SafeArea(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 32.0),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Spacer(flex: 2),
+                    // Logo
+                    Icon(
+                      Icons.center_focus_strong,
+                      size: 80,
+                      color: theme.colorScheme.primary,
+                    ),
+                    const SizedBox(height: 24),
+                    Text(
+                      AppConstants.appName,
+                      style: theme.textTheme.headlineLarge?.copyWith(
+                        fontWeight: FontWeight.bold,
+                        color: theme.colorScheme.onSurface,
                       ),
                     ),
-                  ),
-                ),
-                const Spacer(flex: 1),
-                // 最近项目
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    '最近项目',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      color: theme.colorScheme.onSurface.withAlpha(128),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                // 空状态
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(vertical: 32),
-                  decoration: BoxDecoration(
-                    border: Border.all(
-                      color: theme.colorScheme.outline.withAlpha(77),
-                    ),
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: Column(
-                    children: [
-                      Icon(
-                        Icons.movie_creation_outlined,
-                        size: 48,
-                        color: theme.colorScheme.onSurface.withAlpha(77),
+                    const SizedBox(height: 8),
+                    Text(
+                      AppConstants.tagline,
+                      style: theme.textTheme.bodyLarge?.copyWith(
+                        color: theme.colorScheme.onSurface.withAlpha(179),
                       ),
-                      const SizedBox(height: 12),
-                      Text(
-                        '暂无处理记录',
-                        style: theme.textTheme.bodyMedium?.copyWith(
+                    ),
+                    const Spacer(flex: 1),
+                    // 选择视频按钮
+                    SizedBox(
+                      width: double.infinity,
+                      height: 56,
+                      child: FilledButton.icon(
+                        onPressed: isLoading ? null : _pickVideo,
+                        icon: const Icon(Icons.video_library_outlined),
+                        label: const Text('选择视频'),
+                        style: FilledButton.styleFrom(
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const Spacer(flex: 1),
+                    // 最近项目
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        '最近项目',
+                        style: theme.textTheme.titleMedium?.copyWith(
                           color: theme.colorScheme.onSurface.withAlpha(128),
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '选择一段视频开始',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurface.withAlpha(100),
+                    ),
+                    const SizedBox(height: 12),
+                    // 空状态
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(vertical: 32),
+                      decoration: BoxDecoration(
+                        border: Border.all(
+                          color: theme.colorScheme.outline.withAlpha(77),
                         ),
+                        borderRadius: BorderRadius.circular(16),
                       ),
-                    ],
-                  ),
+                      child: Column(
+                        children: [
+                          Icon(
+                            Icons.movie_creation_outlined,
+                            size: 48,
+                            color: theme.colorScheme.onSurface.withAlpha(77),
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            '暂无处理记录',
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: theme.colorScheme.onSurface.withAlpha(128),
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '选择一段视频开始',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurface.withAlpha(100),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Spacer(flex: 2),
+                  ],
                 ),
-                const Spacer(flex: 2),
-              ],
+              ),
             ),
           ),
-        ),
+          // Loading 遮罩
+          if (isLoading)
+            Container(
+              color: Colors.black54,
+              child: const Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CircularProgressIndicator(),
+                    SizedBox(height: 16),
+                    Text(
+                      '正在读取视频信息…',
+                      style: TextStyle(color: Colors.white, fontSize: 16),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

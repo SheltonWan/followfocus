@@ -25,7 +25,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   @override
   void initState() {
     super.initState();
-    _startDetection();
+    // 延迟到首帧构建完成后再启动检测，避免在 build 阶段修改 provider
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _startDetection();
+    });
   }
 
   void _startDetection() {
@@ -140,79 +143,81 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                   flex: 2,
                   child: Container(
                     padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        // 平滑度滑块
-                        SmoothnessSlider(
-                          value: trackingState.params.smoothness,
-                          enabled: trackingState.selectedPersonId != null,
-                          onChanged: (value) {
-                            ref
-                                .read(trackingProvider.notifier)
-                                .updateSmoothness(value);
-                            _recalculatePath();
-                          },
-                        ),
-                        const SizedBox(height: 16),
-                        // 缩放选择器
-                        ZoomSelector(
-                          selectedZoom: trackingState.params.zoomLevel,
-                          autoZoom: trackingState.params.autoZoom,
-                          enabled: trackingState.selectedPersonId != null,
-                          onChanged: (zoom) {
-                            ref
-                                .read(trackingProvider.notifier)
-                                .updateZoomLevel(zoom);
-                            _recalculatePath();
-                          },
-                          onAutoZoomToggled: () {
-                            ref
-                                .read(trackingProvider.notifier)
-                                .toggleAutoZoom();
-                            _recalculatePath();
-                          },
-                        ),
-                        const SizedBox(height: 12),
-                        // 缓动曲线选择器（紧凑版）
-                        _buildEasingSelector(theme, trackingState),
-                        const SizedBox(height: 12),
-                        // 构图规则选择器
-                        _buildCompositionSelector(theme, trackingState),
-                        const SizedBox(height: 8),
-                        // 画幅比例选择器
-                        _buildAspectRatioSelector(theme, trackingState),
-                        const SizedBox(height: 8),
-                        // 音乐节奏同步开关
-                        _buildRhythmSyncToggle(theme, trackingState),
-                        const Spacer(),
-                        // 操作按钮
-                        Row(
-                          children: [
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                onPressed: trackingState.selectedPersonId != null
-                                    ? _togglePreview
-                                    : null,
-                                icon: Icon(_isPreviewPlaying
-                                    ? Icons.pause
-                                    : Icons.play_arrow),
-                                label: Text(_isPreviewPlaying ? '暂停' : '预览'),
+                    child: SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          // 平滑度滑块
+                          SmoothnessSlider(
+                            value: trackingState.params.smoothness,
+                            enabled: trackingState.selectedPersonId != null,
+                            onChanged: (value) {
+                              ref
+                                  .read(trackingProvider.notifier)
+                                  .updateSmoothness(value);
+                              _recalculatePath();
+                            },
+                          ),
+                          const SizedBox(height: 16),
+                          // 缩放选择器
+                          ZoomSelector(
+                            selectedZoom: trackingState.params.zoomLevel,
+                            autoZoom: trackingState.params.autoZoom,
+                            enabled: trackingState.selectedPersonId != null,
+                            onChanged: (zoom) {
+                              ref
+                                  .read(trackingProvider.notifier)
+                                  .updateZoomLevel(zoom);
+                              _recalculatePath();
+                            },
+                            onAutoZoomToggled: () {
+                              ref
+                                  .read(trackingProvider.notifier)
+                                  .toggleAutoZoom();
+                              _recalculatePath();
+                            },
+                          ),
+                          const SizedBox(height: 12),
+                          // 缓动曲线选择器（紧凑版）
+                          _buildEasingSelector(theme, trackingState),
+                          const SizedBox(height: 12),
+                          // 构图规则选择器
+                          _buildCompositionSelector(theme, trackingState),
+                          const SizedBox(height: 8),
+                          // 画幅比例选择器
+                          _buildAspectRatioSelector(theme, trackingState),
+                          const SizedBox(height: 8),
+                          // 音乐节奏同步开关
+                          _buildRhythmSyncToggle(theme, trackingState),
+                          const SizedBox(height: 16),
+                          // 操作按钮
+                          Row(
+                            children: [
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: trackingState.selectedPersonId != null
+                                      ? _togglePreview
+                                      : null,
+                                  icon: Icon(_isPreviewPlaying
+                                      ? Icons.pause
+                                      : Icons.play_arrow),
+                                  label: Text(_isPreviewPlaying ? '暂停' : '预览'),
+                                ),
                               ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: FilledButton.icon(
-                                onPressed: trackingState.selectedPersonId != null
-                                    ? _onExportTap
-                                    : null,
-                                icon: const Icon(Icons.file_download_outlined),
-                                label: const Text('导出'),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: FilledButton.icon(
+                                  onPressed: trackingState.selectedPersonId != null
+                                      ? _onExportTap
+                                      : null,
+                                  icon: const Icon(Icons.file_download_outlined),
+                                  label: const Text('导出'),
+                                ),
                               ),
-                            ),
-                          ],
-                        ),
-                      ],
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
