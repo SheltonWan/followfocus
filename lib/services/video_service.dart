@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:followfocus/utils/constants.dart';
 
@@ -21,19 +22,34 @@ class VideoService {
     }
   }
 
-  /// 获取视频元数据
+  /// 获取视频元数据（带超时保护）
   Future<Map<String, dynamic>> getVideoMetadata(String videoPath) async {
+    debugPrint('[VideoService] getMetadata 开始, path=$videoPath');
     try {
-      final result = await _channel.invokeMethod('getMetadata', {
-        'videoPath': videoPath,
-      });
+      final result = await _channel
+          .invokeMethod('getMetadata', {'videoPath': videoPath,
+          })
+          .timeout(
+            const Duration(seconds: 10),
+            onTimeout: () => throw VideoException('获取视频信息超时，请检查视频文件是否有效'),
+          );
+
+      debugPrint('[VideoService] getMetadata 原始返回: $result');
 
       if (result == null) {
-        throw VideoException('无法获取视频元数据');
+        throw VideoException('无法获取视频元数据：原生端返回 null');
       }
 
-      return Map<String, dynamic>.from(result as Map);
+      final map = Map<String, dynamic>.from(result as Map);
+      debugPrint(
+        '[VideoService] getMetadata 成功: durationMs=${map['durationMs']}, '
+        'width=${map['width']}, height=${map['height']}, fps=${map['fps']}',
+      );
+      return map;
+    } on VideoException {
+      rethrow;
     } catch (e) {
+      debugPrint('[VideoService] getMetadata 失败: $e');
       if (e is VideoException) rethrow;
       throw VideoException('获取视频元数据失败: $e');
     }

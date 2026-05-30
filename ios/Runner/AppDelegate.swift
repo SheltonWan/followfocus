@@ -3,7 +3,7 @@ import Flutter
 import UIKit
 
 @main
-@objc class AppDelegate: FlutterAppDelegate {
+@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var videoChannel: FlutterMethodChannel?
   private var isExporting = false
 
@@ -11,22 +11,25 @@ import UIKit
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
-    GeneratedPluginRegistrant.register(with: self)
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
-  /// 注册所有 Method Channels（由 SceneDelegate 在 FlutterViewController 就绪后调用）
-  func registerChannels(with controller: FlutterViewController) {
-    registerTrackingChannel(with: controller)
-    registerVideoChannel(with: controller)
+  func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
+    GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    registerChannels(with: engineBridge.applicationRegistrar.messenger())
+  }
+
+  private func registerChannels(with messenger: FlutterBinaryMessenger) {
+    registerTrackingChannel(with: messenger)
+    registerVideoChannel(with: messenger)
   }
 
   // MARK: - Tracking Channel
 
-  private func registerTrackingChannel(with controller: FlutterViewController) {
+  private func registerTrackingChannel(with messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(
       name: "com.followfocus/tracking",
-      binaryMessenger: controller.binaryMessenger
+      binaryMessenger: messenger
     )
 
     channel.setMethodCallHandler { [weak self] (call, result) in
@@ -61,10 +64,10 @@ import UIKit
 
   // MARK: - Video Channel
 
-  private func registerVideoChannel(with controller: FlutterViewController) {
+  private func registerVideoChannel(with messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(
       name: "com.followfocus/video",
-      binaryMessenger: controller.binaryMessenger
+      binaryMessenger: messenger
     )
     self.videoChannel = channel
 
@@ -77,6 +80,14 @@ import UIKit
           return
         }
         self?.handleGetMetadata(videoPath: videoPath, result: result)
+
+      case "getFirstFrame":
+        guard let args = call.arguments as? [String: Any],
+              let videoPath = args["videoPath"] as? String else {
+          result(FlutterError(code: "INVALID_ARGS", message: "Missing videoPath", details: nil))
+          return
+        }
+        self?.handleGetFirstFrame(videoPath: videoPath, result: result)
 
       case "exportVideo":
         guard let args = call.arguments as? [String: Any] else {
@@ -176,11 +187,63 @@ import UIKit
     result(nil)
   }
 
-  // MARK: - Video Handlers (Stubs for M1)
+  // MARK: - Video Handlers
 
-  private func handleGetMetadata(videoPath: String, result: @escaping FlutterResult) {
+  /// 提取视频第一帧，返回 JPEG bytes（支持 HEVC，走 AVAssetImageGenerator 读取管道）
+  private func handleGetFirstFrame(videoPath: String, result: @escaping FlutterResult) {
     let url = URL(fileURLWithPath: videoPath)
     let asset = AVURLAsset(url: url)
+    let generator = AVAssetImageGenerator(asset: asset)
+    generator.appliesPreferredTrackTransform = true
+    generator.maximumSize = CGSize(width: 1280, height: 720)
+
+    DispatchQueue.global(qos: .userInitiated).async {
+      do {
+        let cgImage = try generator.copyCGImage(at: .zero, actualTime: nil)
+        let uiImage = UIImage(cgImage: cgImage)
+        let data = uiImage.jpegData(compressionQuality: 0.85)
+        DispatchQueue.main.async {
+          if let data = data {
+            result(FlutterStandardTypedData(bytes: data))
+          } else {
+            result(FlutterError(code: "FRAME_ERROR", message: "无法编码图像", details: nil))
+          }
+        }
+      } catch {
+        DispatchQueue.main.async {
+          result(FlutterError(code: "FRAME_ERROR", message: error.localizedDescription, details: nil))
+        }
+      }
+    }
+  }
+
+  private func handleGetMetadata(videoPath: String, result: @escaping FlutterResult) {
+    NSLog("[FollowFocus] getMetadata called, path=%@", videoPath)
+
+    let url = URL(fileURLWithPath: videoPath)
+    let asset = AVURLAsset(url: url)
+
+    // 先检查文件是否可读
+    guard FileManager.default.isReadableFile(atPath: videoPath) else {
+      NSLog("[FollowFocus] getMetadata 失败: 文件不可读")
+      DispatchQueue.main.async {
+        result(FlutterError(
+          code: "METADATA_ERROR",
+          message: "视频文件不可读，请检查文件是否存在",
+          details: nil
+        ))
+      }
+      return
+    }
+
+    // 用信号量 + 超时替代纯异步回调，避免回调不触发导致永久挂起
+    let semaphore = DispatchSemaphore(value: 0)
+    var success = false
+    var errorMessage: String?
+    var durationMs: Int = 0
+    var videoWidth: Int = 0
+    var videoHeight: Int = 0
+    var fps: Double = 30.0
 
     asset.loadValuesAsynchronously(forKeys: ["duration", "tracks"]) {
       var error: NSError?
@@ -189,39 +252,63 @@ import UIKit
       let tracksStatus = asset.statusOfValue(forKey: "tracks", error: &error)
 
       guard durationStatus == .loaded, tracksStatus == .loaded else {
-        DispatchQueue.main.async {
-          result(FlutterError(
-            code: "METADATA_ERROR",
-            message: "无法加载视频元数据: \(error?.localizedDescription ?? "未知错误")",
-            details: nil
-          ))
-        }
+        errorMessage = "无法加载视频元数据: \(error?.localizedDescription ?? "未知错误")"
+        NSLog("[FollowFocus] getMetadata 失败: %@", errorMessage!)
+        semaphore.signal()
         return
       }
 
-      let durationMs = Int(CMTimeGetSeconds(asset.duration) * 1000)
+      durationMs = Int(CMTimeGetSeconds(asset.duration) * 1000)
 
       guard let videoTrack = asset.tracks(withMediaType: .video).first else {
-        DispatchQueue.main.async {
-          result(FlutterError(code: "NO_VIDEO_TRACK", message: "未找到视频轨道", details: nil))
-        }
+        errorMessage = "未找到视频轨道"
+        NSLog("[FollowFocus] getMetadata 失败: %@", errorMessage!)
+        semaphore.signal()
         return
       }
 
       // 应用 preferredTransform 以获取旋转后的实际宽高（兼容竖拍视频）
       let size = videoTrack.naturalSize.applying(videoTrack.preferredTransform)
-      let width = Int(abs(size.width))
-      let height = Int(abs(size.height))
-      let fps = Double(videoTrack.nominalFrameRate > 0 ? videoTrack.nominalFrameRate : 30.0)
+      videoWidth = Int(abs(size.width))
+      videoHeight = Int(abs(size.height))
+      fps = Double(videoTrack.nominalFrameRate > 0 ? videoTrack.nominalFrameRate : 30.0)
 
+      success = true
+      semaphore.signal()
+    }
+
+    // 等待最多 8 秒，超时则返回错误
+    let timeout = semaphore.wait(timeout: .now() + 8.0)
+    if timeout == .timedOut {
+      NSLog("[FollowFocus] getMetadata 超时")
       DispatchQueue.main.async {
-        result([
+        result(FlutterError(
+          code: "METADATA_TIMEOUT",
+          message: "读取视频信息超时，请尝试其他视频",
+          details: nil
+        ))
+      }
+      return
+    }
+
+    DispatchQueue.main.async {
+      if success {
+        let metadata: [String: Any] = [
           "path": videoPath,
           "durationMs": durationMs,
-          "width": width,
-          "height": height,
+          "width": videoWidth,
+          "height": videoHeight,
           "fps": fps
-        ])
+        ]
+        NSLog("[FollowFocus] getMetadata 成功: durationMs=%d, %dx%d, fps=%.1f",
+              durationMs, videoWidth, videoHeight, fps)
+        result(metadata)
+      } else {
+        result(FlutterError(
+          code: "METADATA_ERROR",
+          message: errorMessage ?? "无法加载视频元数据",
+          details: nil
+        ))
       }
     }
   }

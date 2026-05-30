@@ -70,7 +70,9 @@ class TrackingPath {
     final List<dynamic> transformList = map['transforms'] as List<dynamic>;
     return TrackingPath(
       transforms: transformList
-          .map((e) => FrameTransform.fromMap(e as Map<String, dynamic>))
+          .map(
+            (e) => FrameTransform.fromMap(Map<String, dynamic>.from(e as Map)),
+          )
           .toList(),
       totalFrames: map['totalFrames'] as int,
     );

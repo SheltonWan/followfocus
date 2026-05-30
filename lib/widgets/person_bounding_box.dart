@@ -8,6 +8,9 @@ class PersonBoundingBox extends StatelessWidget {
   final VoidCallback onTap;
   final int colorIndex;
   final List<Color> colors;
+  /// 原始视频尺寸，用于计算 BoxFit.contain 后的实际显示区域
+  final int videoWidth;
+  final int videoHeight;
 
   const PersonBoundingBox({
     super.key,
@@ -16,6 +19,8 @@ class PersonBoundingBox extends StatelessWidget {
     required this.onTap,
     required this.colorIndex,
     required this.colors,
+    required this.videoWidth,
+    required this.videoHeight,
   });
 
   @override
@@ -25,10 +30,29 @@ class PersonBoundingBox extends StatelessWidget {
     return Positioned.fill(
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final boxLeft = detection.bbox.left * constraints.maxWidth;
-          final boxTop = detection.bbox.top * constraints.maxHeight;
-          final boxWidth = detection.bbox.width * constraints.maxWidth;
-          final boxHeight = detection.bbox.height * constraints.maxHeight;
+          // 计算 BoxFit.contain 时视频内容在容器内的实际显示区域
+          final cw = constraints.maxWidth;
+          final ch = constraints.maxHeight;
+          final videoAspect = videoWidth / videoHeight;
+          final containerAspect = cw / ch;
+          final double displayW, displayH, offsetX, offsetY;
+          if (videoAspect > containerAspect) {
+            // 视频更宽：左右无黑边，上下有黑边（letterbox）
+            displayW = cw;
+            displayH = cw / videoAspect;
+            offsetX = 0;
+            offsetY = (ch - displayH) / 2;
+          } else {
+            // 视频更高：上下无黑边，左右有黑边（pillarbox）
+            displayH = ch;
+            displayW = ch * videoAspect;
+            offsetX = (cw - displayW) / 2;
+            offsetY = 0;
+          }
+          final boxLeft = offsetX + detection.bbox.left * displayW;
+          final boxTop = offsetY + detection.bbox.top * displayH;
+          final boxWidth = detection.bbox.width * displayW;
+          final boxHeight = detection.bbox.height * displayH;
 
           return Stack(
             children: [

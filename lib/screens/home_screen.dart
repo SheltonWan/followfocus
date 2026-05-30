@@ -64,9 +64,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
 
     final videoState = ref.read(videoProvider);
+    debugPrint(
+      '[HomeScreen] loadVideo 完成后状态: status=${videoState.status.name}, '
+      'hasVideo=${videoState.video != null}, mounted=$mounted',
+    );
+
     if (videoState.status == VideoStateStatus.ready && mounted) {
-      context.go(AppConstants.editorRoute);
+      debugPrint('[HomeScreen] 准备导航到编辑页: ${AppConstants.editorRoute}');
+      GoRouter.of(context).go(AppConstants.editorRoute);
+      debugPrint('[HomeScreen] GoRouter.go() 调用完成');
     } else if (videoState.status == VideoStateStatus.error && mounted) {
+      debugPrint('[HomeScreen] 视频加载错误: ${videoState.errorMessage}');
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(videoState.errorMessage ?? '视频加载失败')),
       );
@@ -204,23 +212,34 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ),
           // Loading 遮罩
           if (isLoading)
-            Container(
-              color: Colors.black54,
-              child: const Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    CircularProgressIndicator(),
-                    SizedBox(height: 16),
-                    Text(
-                      '正在读取视频信息…',
-                      style: TextStyle(color: Colors.white, fontSize: 16),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+            _buildLoadingOverlay(theme),
         ],
+      ),
+    );
+  }
+
+  Widget _buildLoadingOverlay(ThemeData theme) {
+    return Container(
+      color: Colors.black54,
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const CircularProgressIndicator(),
+            const SizedBox(height: 16),
+            const Text(
+              '正在读取视频信息…',
+              style: TextStyle(color: Colors.white, fontSize: 16),
+            ),
+            const SizedBox(height: 20),
+            TextButton(
+              onPressed: () {
+                ref.read(videoProvider.notifier).reset();
+              },
+              child: const Text('取消', style: TextStyle(color: Colors.white70)),
+            ),
+          ],
+        ),
       ),
     );
   }

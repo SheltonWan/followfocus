@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:followfocus/models/video_file.dart';
 import 'package:followfocus/services/video_service.dart';
@@ -51,7 +52,10 @@ class VideoNotifier extends StateNotifier<VideoState> {
 
   /// 从文件路径加载视频
   Future<void> loadVideo(String filePath) async {
+    debugPrint('[VideoProvider] loadVideo 开始, path=$filePath');
+
     if (!File(filePath).existsSync()) {
+      debugPrint('[VideoProvider] 文件不存在: $filePath');
       state = state.copyWith(
         status: VideoStateStatus.error,
         errorMessage: '视频文件不存在',
@@ -60,16 +64,23 @@ class VideoNotifier extends StateNotifier<VideoState> {
     }
 
     state = state.copyWith(status: VideoStateStatus.loading);
+    debugPrint('[VideoProvider] 状态切换为 loading，即将调用 getVideoMetadata');
 
     try {
       final metadata = await _videoService.getVideoMetadata(filePath);
+      debugPrint('[VideoProvider] getVideoMetadata 返回: $metadata');
       final videoFile = VideoFile.fromMap(metadata);
+      debugPrint(
+        '[VideoProvider] VideoFile 构建完成: durationMs=${videoFile.durationMs}, '
+        'width=${videoFile.width}, height=${videoFile.height}, fps=${videoFile.fps}',
+      );
       state = state.copyWith(
         status: VideoStateStatus.ready,
         video: videoFile,
         errorMessage: null,
       );
     } catch (e) {
+      debugPrint('[VideoProvider] loadVideo 失败: $e');
       state = state.copyWith(
         status: VideoStateStatus.error,
         errorMessage: '无法读取视频信息: $e',

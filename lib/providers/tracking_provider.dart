@@ -82,7 +82,7 @@ class TrackingNotifier extends StateNotifier<TrackingState> {
   TrackingNotifier(this._trackingService) : super(const TrackingState());
 
   /// 开始人物检测
-  Future<void> startDetection(String videoPath, {int sampleRate = 5}) async {
+  Future<void> startDetection(String videoPath, {int sampleRate = 3}) async {
     state = state.copyWith(status: TrackingStatus.detecting);
 
     try {

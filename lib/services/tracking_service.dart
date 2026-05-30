@@ -25,7 +25,9 @@ class TrackingService {
 
       final List<dynamic> list = result as List<dynamic>;
       return list
-          .map((e) => PersonDetection.fromMap(e as Map<String, dynamic>))
+          .map(
+            (e) => PersonDetection.fromMap(Map<String, dynamic>.from(e as Map)),
+          )
           .toList();
     } catch (e) {
       throw TrackingException('人物检测失败: $e');
@@ -64,7 +66,7 @@ class TrackingService {
         throw TrackingException('追踪路径计算返回空结果');
       }
 
-      return TrackingPath.fromMap(result as Map<String, dynamic>);
+      return TrackingPath.fromMap(Map<String, dynamic>.from(result as Map));
     } catch (e) {
       if (e is TrackingException) rethrow;
       throw TrackingException('追踪路径计算失败: $e');

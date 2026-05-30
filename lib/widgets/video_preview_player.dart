@@ -1,5 +1,7 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 import 'package:followfocus/providers/tracking_provider.dart';
 import 'package:followfocus/models/tracking_path.dart';
@@ -12,6 +14,11 @@ class VideoPreviewPlayer extends StatefulWidget {
   final int videoWidth;
   final int videoHeight;
   final VoidCallback? onPlayStateChanged;
+  /// 外部控制播放/暂停（来自编辑页底部预览按钮）
+  final bool isPlaying;
+
+  /// 初始化完成后回调，通知调用方视频是否可以实际播放
+  final ValueChanged<bool>? onCanPlayChanged;
 
   const VideoPreviewPlayer({
     super.key,
@@ -21,6 +28,8 @@ class VideoPreviewPlayer extends StatefulWidget {
     required this.videoWidth,
     required this.videoHeight,
     this.onPlayStateChanged,
+    this.isPlaying = false,
+    this.onCanPlayChanged,
   });
 
   @override
@@ -28,26 +37,89 @@ class VideoPreviewPlayer extends StatefulWidget {
 }
 
 class _VideoPreviewPlayerState extends State<VideoPreviewPlayer> {
-  late VideoPlayerController _controller;
-  bool _initialized = false;
+  static const _videoChannel = MethodChannel('com.followfocus/video');
+
+  VideoPlayerController? _controller;
+  bool _initialized = false; // 视频播放器初始化完成
   bool _showControls = true;
+
+  /// 当 VideoPlayerController 不可用时，回退到第一帧缩略图
+  Uint8List? _thumbnailBytes;
+  bool _usingThumbnail = false;
 
   @override
   void initState() {
     super.initState();
-    _controller = VideoPlayerController.file(File(widget.videoPath));
+    debugPrint('[VideoPreviewPlayer] initState, path=${widget.videoPath}');
     _initializePlayer();
-    _controller.addListener(_onPlayerUpdate);
+  }
+
+  @override
+  void didUpdateWidget(VideoPreviewPlayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 外部 isPlaying 变化时同步控制器（缩略图模式无需处理）
+    if (!_usingThumbnail &&
+        widget.isPlaying != oldWidget.isPlaying &&
+        _controller != null) {
+      if (widget.isPlaying) {
+        _controller!.play();
+        setState(() => _showControls = false);
+      } else {
+        _controller!.pause();
+        setState(() => _showControls = true);
+      }
+    }
   }
 
   Future<void> _initializePlayer() async {
+    // 先尝试视频播放器
     try {
-      await _controller.initialize();
+      final controller = VideoPlayerController.file(File(widget.videoPath));
+      controller.addListener(_onPlayerUpdate);
+
+      if (!mounted) {
+        controller.dispose();
+        return;
+      }
+      setState(() => _controller = controller);
+
+      debugPrint('[VideoPreviewPlayer] controller.initialize() 开始');
+      await controller.initialize();
+      debugPrint(
+        '[VideoPreviewPlayer] controller.initialize() 成功, '
+        'size=${controller.value.size}, duration=${controller.value.duration}',
+      );
       if (mounted) {
         setState(() => _initialized = true);
+        widget.onCanPlayChanged?.call(true); // 正常播放器可用
+      }
+      return;
+    } catch (e) {
+      debugPrint('[VideoPreviewPlayer] VideoPlayer 初始化失败: $e');
+      _controller?.dispose();
+      if (mounted) setState(() => _controller = null);
+    }
+
+    // 回退：通过原生 AVAssetImageGenerator 提取第一帧（支持 HEVC，绕过 AVPlayer 管道）
+    debugPrint('[VideoPreviewPlayer] 回退到第一帧缩略图模式');
+    try {
+      final data = await _videoChannel.invokeMethod<Uint8List>(
+        'getFirstFrame',
+        {'videoPath': widget.videoPath},
+      );
+      if (data != null && mounted) {
+        setState(() {
+          _thumbnailBytes = data;
+          _usingThumbnail = true;
+          _initialized = true;
+        });
+        debugPrint('[VideoPreviewPlayer] 第一帧提取成功，${data.length} bytes');
+        widget.onCanPlayChanged?.call(false); // 缩略图模式，无法播放
       }
     } catch (e) {
-      // 初始化失败
+      debugPrint('[VideoPreviewPlayer] 第一帧提取失败: $e');
+      if (mounted) setState(() => _initialized = true);
+      widget.onCanPlayChanged?.call(false);
     }
   }
 
@@ -57,17 +129,19 @@ class _VideoPreviewPlayerState extends State<VideoPreviewPlayer> {
 
   @override
   void dispose() {
-    _controller.removeListener(_onPlayerUpdate);
-    _controller.dispose();
+    _controller?.removeListener(_onPlayerUpdate);
+    _controller?.dispose();
     super.dispose();
   }
 
   void _togglePlayPause() {
-    if (_controller.value.isPlaying) {
-      _controller.pause();
+    final c = _controller;
+    if (c == null) return;
+    if (c.value.isPlaying) {
+      c.pause();
       _showControls = true;
     } else {
-      _controller.play();
+      c.play();
       _showControls = false;
     }
     setState(() {});
@@ -75,14 +149,13 @@ class _VideoPreviewPlayerState extends State<VideoPreviewPlayer> {
   }
 
   void _seekTo(Duration position) {
-    _controller.seekTo(position);
+    _controller?.seekTo(position);
     setState(() {});
   }
 
-  /// 根据当前播放位置计算帧索引
   int get _currentFrame {
     if (widget.videoFps <= 0) return 0;
-    final positionMs = _controller.value.position.inMilliseconds;
+    final positionMs = _controller?.value.position.inMilliseconds ?? 0;
     return ((positionMs / 1000.0) * widget.videoFps).round();
   }
 
@@ -130,8 +203,8 @@ class _VideoPreviewPlayerState extends State<VideoPreviewPlayer> {
               behavior: HitTestBehavior.opaque,
             ),
 
-            // 播放大图标（暂停时显示）
-            if (!_controller.value.isPlaying)
+            // 播放大图标（暂停时显示，缩略图模式不显示）
+            if (!_usingThumbnail && _controller?.value.isPlaying != true)
               Center(
                 child: Container(
                   width: 64,
@@ -144,8 +217,9 @@ class _VideoPreviewPlayerState extends State<VideoPreviewPlayer> {
                 ),
               ),
 
-            // 底部控制栏
-            if (_showControls || !_controller.value.isPlaying)
+            // 底部控制栏（缩略图模式不显示）
+            if (!_usingThumbnail &&
+                (_showControls || _controller?.value.isPlaying != true))
               _buildControlBar(),
           ],
         );
@@ -159,7 +233,21 @@ class _VideoPreviewPlayerState extends State<VideoPreviewPlayer> {
     double translateX,
     double translateY,
   ) {
-    final videoWidget = VideoPlayer(_controller);
+    // 缩略图模式（iOS 模拟器 HEVC 回退）
+    if (_usingThumbnail && _thumbnailBytes != null) {
+      return Container(
+        color: Colors.black,
+        alignment: Alignment.center,
+        child: Image.memory(
+          _thumbnailBytes!,
+          fit: BoxFit.contain,
+          width: double.infinity,
+          height: double.infinity,
+        ),
+      );
+    }
+
+    final videoWidget = VideoPlayer(_controller!);
 
     if (!hasTrackingPath) return videoWidget;
 
@@ -188,8 +276,8 @@ class _VideoPreviewPlayerState extends State<VideoPreviewPlayer> {
   }
 
   Widget _buildControlBar() {
-    final duration = _controller.value.duration;
-    final position = _controller.value.position;
+    final duration = _controller?.value.duration ?? Duration.zero;
+    final position = _controller?.value.position ?? Duration.zero;
 
     return Positioned(
       bottom: 0,
@@ -248,7 +336,9 @@ class _VideoPreviewPlayerState extends State<VideoPreviewPlayer> {
               children: [
                 IconButton(
                   icon: Icon(
-                    _controller.value.isPlaying ? Icons.pause : Icons.play_arrow,
+                    _controller?.value.isPlaying == true
+                        ? Icons.pause
+                        : Icons.play_arrow,
                     color: Colors.white,
                   ),
                   onPressed: _togglePlayPause,

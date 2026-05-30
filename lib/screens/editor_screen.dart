@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:followfocus/models/person_detection.dart';
 import 'package:followfocus/providers/video_provider.dart';
 import 'package:followfocus/providers/tracking_provider.dart';
 import 'package:followfocus/widgets/video_preview_player.dart';
@@ -21,12 +22,15 @@ class EditorScreen extends ConsumerStatefulWidget {
 
 class _EditorScreenState extends ConsumerState<EditorScreen> {
   bool _isPreviewPlaying = false;
+  /// VideoPreviewPlayer 通知的可播放状态（模拟器 HEVC 不可播放）
+  bool _canPreview = false;
 
   @override
   void initState() {
     super.initState();
-    // 延迟到首帧构建完成后再启动检测，避免在 build 阶段修改 provider
+    debugPrint('[EditorScreen] initState 被调用');
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      debugPrint('[EditorScreen] 首帧构建完成，准备启动人物检测');
       _startDetection();
     });
   }
@@ -34,8 +38,14 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   void _startDetection() {
     final videoState = ref.read(videoProvider);
     final video = videoState.video;
-    if (video == null) return;
+    debugPrint('[EditorScreen] _startDetection: videoState.status=${videoState.status.name}, '
+        'hasVideo=${video != null}');
+    if (video == null) {
+      debugPrint('[EditorScreen] _startDetection: video 为 null，跳过检测');
+      return;
+    }
 
+    debugPrint('[EditorScreen] 开始人物检测, videoPath=${video.path}');
     ref.read(trackingProvider.notifier).startDetection(video.path);
   }
 
@@ -80,6 +90,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     final trackingState = ref.watch(trackingProvider);
     final video = videoState.video;
 
+    debugPrint('[EditorScreen] build: videoState.status=${videoState.status.name}, '
+        'hasVideo=${video != null}, trackingStatus=${trackingState.status.name}');
+
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
@@ -98,9 +111,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
           ? const Center(child: Text('视频加载失败'))
           : Column(
               children: [
-                // 视频预览区域
-                Expanded(
-                  flex: 3,
+                // 视频预览区域 — 按视频宽高比收缩，无黑边浪费
+                AspectRatio(
+                  aspectRatio: video.width / video.height,
                   child: Stack(
                     children: [
                       // 视频预览
@@ -110,13 +123,16 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                         videoFps: video.fps,
                         videoWidth: video.width,
                         videoHeight: video.height,
+                        isPlaying: _isPreviewPlaying,
                         onPlayStateChanged: _togglePreview,
+                        onCanPlayChanged: (can) => setState(() => _canPreview = can),
                       ),
                       // 人物边界框叠加层
                       if (trackingState.status == TrackingStatus.detected ||
                           trackingState.status == TrackingStatus.calculating ||
-                          trackingState.status == TrackingStatus.ready)
-                        ..._buildBoundingBoxes(trackingState),
+                          trackingState.status == TrackingStatus.ready ||
+                          trackingState.status == TrackingStatus.error)
+                        ..._buildBoundingBoxes(trackingState, video.width, video.height),
                       // 加载状态
                       if (trackingState.status == TrackingStatus.detecting)
                         _buildLoadingOverlay(theme),
@@ -131,16 +147,15 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                       // 未选中提示
                       if (trackingState.status == TrackingStatus.detected &&
                           trackingState.selectedPersonId == null)
-                        _buildSelectHint(theme),
+                        _buildSelectHint(theme, video.width, video.height),
                       // 追踪路径计算中
                       if (trackingState.status == TrackingStatus.calculating)
                         _buildCalculatingOverlay(theme),
                     ],
                   ),
                 ),
-                // 控制面板
+                // 控制面板 — 填满剩余空间
                 Expanded(
-                  flex: 2,
                   child: Container(
                     padding: const EdgeInsets.all(16),
                     child: SingleChildScrollView(
@@ -194,14 +209,17 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                           Row(
                             children: [
                               Expanded(
-                                child: OutlinedButton.icon(
-                                  onPressed: trackingState.selectedPersonId != null
-                                      ? _togglePreview
-                                      : null,
-                                  icon: Icon(_isPreviewPlaying
-                                      ? Icons.pause
-                                      : Icons.play_arrow),
-                                  label: Text(_isPreviewPlaying ? '暂停' : '预览'),
+                                child: Tooltip(
+                                  message: _canPreview ? '' : '模拟器不支持视频预览',
+                                  child: OutlinedButton.icon(
+                                    onPressed: (_canPreview && trackingState.selectedPersonId != null)
+                                        ? _togglePreview
+                                        : null,
+                                    icon: Icon(_isPreviewPlaying
+                                        ? Icons.pause
+                                        : Icons.play_arrow),
+                                    label: Text(_isPreviewPlaying ? '暂停' : '预览'),
+                                  ),
                                 ),
                               ),
                               const SizedBox(width: 12),
@@ -226,21 +244,33 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     );
   }
 
-  List<Widget> _buildBoundingBoxes(TrackingState trackingState) {
-    // 显示第一帧的检测结果
-    final firstFrameIndex = trackingState.detections.isNotEmpty ? trackingState.detections.first.frameIndex : 0;
-    final currentFrameDetections = trackingState.detections
-        .where((d) => d.frameIndex == firstFrameIndex)
-        .toList();
+  List<Widget> _buildBoundingBoxes(TrackingState trackingState, int videoWidth, int videoHeight) {
+    if (trackingState.detections.isEmpty) return [];
 
-    return currentFrameDetections.map((detection) {
-      final isSelected = detection.personId == trackingState.selectedPersonId;
+    // 跨所有帧收集每个 personId 置信度最高的检测结果
+    // 这样即使某人只在少数帧里出现也能显示识别框
+    final bestPerPerson = <String, PersonDetection>{};
+    for (final d in trackingState.detections) {
+      final existing = bestPerPerson[d.personId];
+      if (existing == null || d.confidence > existing.confidence) {
+        bestPerPerson[d.personId] = d;
+      }
+    }
+
+    final sortedIds = bestPerPerson.keys.toList()
+      ..sort((a, b) => a.compareTo(b));
+
+    return sortedIds.map((personId) {
+      final detection = bestPerPerson[personId]!;
+      final isSelected = personId == trackingState.selectedPersonId;
       return PersonBoundingBox(
         detection: detection,
         isSelected: isSelected,
-        onTap: () => _onPersonTap(detection.personId),
-        colorIndex: detection.personId.hashCode % _personColors.length,
+        onTap: () => _onPersonTap(personId),
+        colorIndex: personId.hashCode % _personColors.length,
         colors: _personColors,
+        videoWidth: videoWidth,
+        videoHeight: videoHeight,
       );
     }).toList();
   }
@@ -265,6 +295,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   }
 
   Widget _buildErrorOverlay(ThemeData theme, String message) {
+    final trackingState = ref.read(trackingProvider);
+    // 如果有已检测到的人物且有选中对象，优先重试路径计算；否则重新检测
+    final canRetryPath = trackingState.detections.isNotEmpty &&
+        trackingState.selectedPersonId != null;
     return Container(
       color: Colors.black54,
       child: Center(
@@ -280,7 +314,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             ),
             const SizedBox(height: 16),
             OutlinedButton(
-              onPressed: _startDetection,
+              onPressed: canRetryPath ? _recalculatePath : _startDetection,
               style: OutlinedButton.styleFrom(
                 foregroundColor: Colors.white,
                 side: const BorderSide(color: Colors.white54),
@@ -358,7 +392,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     );
   }
 
-  Widget _buildSelectHint(ThemeData theme) {
+  Widget _buildSelectHint(ThemeData theme, int videoWidth, int videoHeight) {
     return Positioned(
       bottom: 16,
       left: 0,
